@@ -103,11 +103,17 @@ def test_origin_policy_rejects_unauthorized_or_unsafe_resolution() -> None:
     with pytest.raises(ValueError, match="explicit authorization"):
         LocalHttpTransport("http://models.local:11434")
 
-    with pytest.raises(ValueError, match="private addresses"):
+    LocalHttpTransport(
+        "http://models.local:11434",
+        allowed_lan_hosts=frozenset({"models.local"}),
+        resolver=lambda hostname, port: ("192.168.1.20", "8.8.8.8"),
+    )
+
+    with pytest.raises(ValueError, match="non-loopback unicast"):
         LocalHttpTransport(
             "http://models.local:11434",
             allowed_lan_hosts=frozenset({"models.local"}),
-            resolver=lambda hostname, port: ("192.168.1.20", "8.8.8.8"),
+            resolver=lambda hostname, port: ("127.0.0.1",),
         )
 
     with pytest.raises(ValueError, match="only to loopback"):
@@ -125,12 +131,12 @@ def test_transport_pins_validated_address_and_preserves_host_header(
     transport = LocalHttpTransport(
         "http://models.local:11434",
         allowed_lan_hosts=frozenset({"models.local"}),
-        resolver=lambda hostname, port: ("192.168.1.20",),
+        resolver=lambda hostname, port: ("8.8.8.8",),
         connection_factory=factory,
     )
 
     assert transport.post("/api/generate", b"{}") == b"{}"
-    assert factory.calls == [("models.local", "192.168.1.20", 11434, 30.0)]
+    assert factory.calls == [("models.local", "8.8.8.8", 11434, 30.0)]
     assert connection.requests == [
         (
             "POST",

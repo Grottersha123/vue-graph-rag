@@ -27,6 +27,7 @@ services:
       dockerfile: Containerfile
     command: ["python", "-m", "vue_rag.backend"]
     restart: unless-stopped
+    userns_mode: "keep-id:uid=10001,gid=10001"
     depends_on:
       redis:
         condition: service_healthy
@@ -63,7 +64,9 @@ services:
         source: "${MVP_V2_DATABASES_DIRECTORY:-./runtime/databases}"
         target: /app/runtime/databases
         read_only: true
-      - gateway-logs:/var/lib/mvp-v2/gateway-logs
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /var/lib/mvp-v2/gateway-logs
     read_only: true
     tmpfs:
       - /tmp:size=256m,mode=1777
@@ -81,6 +84,7 @@ services:
       dockerfile: Containerfile
     command: ["python", "-m", "vue_rag.telegram_bot"]
     restart: unless-stopped
+    userns_mode: "keep-id:uid=10001,gid=10001"
     depends_on:
       backend:
         condition: service_healthy
@@ -93,6 +97,10 @@ services:
       MVP_V2_GATEWAY_LOG_DIRECTORY: "/var/lib/mvp-v2/gateway-logs"
       MVP_V2_LOG_LEVEL: "${MVP_V2_LOG_LEVEL:-ERROR}"
       MVP_V2_FEEDBACK_TTL_SECONDS: "${MVP_V2_FEEDBACK_TTL_SECONDS:-900}"
+      MVP_V2_TELEGRAM_DEBUG_SOURCES: "${MVP_V2_TELEGRAM_DEBUG_SOURCES:-false}"
+      MVP_V2_TELEGRAM_SOURCE_TTL_SECONDS: "${MVP_V2_TELEGRAM_SOURCE_TTL_SECONDS:-900}"
+      MVP_V2_TELEGRAM_SUPPORT_CONTACT: "${MVP_V2_TELEGRAM_SUPPORT_CONTACT:-@veu_support}"
+      MVP_V2_TELEGRAM_REQUEST_TIMEOUT_SECONDS: "${MVP_V2_TELEGRAM_REQUEST_TIMEOUT_SECONDS:-180}"
       MVP_V2_SESSION_INACTIVITY_SECONDS: "${MVP_V2_SESSION_INACTIVITY_SECONDS:-3600}"
       TELEGRAM_BOT_TOKEN_FILE: "/run/secrets/telegram_bot_token"
       MVP_V2_BACKEND_TOKEN_FILE: "/run/secrets/gateway_token"
@@ -101,7 +109,9 @@ services:
       - telegram_bot_token
       - gateway_token
     volumes:
-      - gateway-logs:/var/lib/mvp-v2/gateway-logs
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /var/lib/mvp-v2/gateway-logs
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
@@ -113,7 +123,6 @@ networks:
 
 volumes:
   profile-data:
-  gateway-logs:
 
 secrets:
   telegram_bot_token:

@@ -459,7 +459,13 @@ def test_output_contracts_allow_multiline_and_reject_blank_or_controls() -> None
     def citation(context_scope: ContextScope) -> Citation:
         return Citation(
             number=1,
+            ordinal=1,
+            label="D-1",
             evidence_id=valid.embedding_id,
+            source_kind=valid.source_kind,
+            external_id=valid.external_id,
+            subject_kind=valid.subject.kind.value,
+            subject_id=valid.subject.id,
             score=valid.score,
             matched_chunk_position=None,
             document_chunk_count=1,
@@ -470,6 +476,7 @@ def test_output_contracts_allow_multiline_and_reject_blank_or_controls() -> None
             version=valid.version,
             source_url=valid.source_url,
             local_path=valid.local_path,
+            excerpt=valid.text,
         )
 
     citation("full_document")

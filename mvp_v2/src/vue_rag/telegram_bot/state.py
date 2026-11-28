@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Annotated, Protocol
 
+from pydantic import Field
+
+from vue_rag.backend.contracts import SourceSummary
 from vue_rag.domain.base import ContractModel
 
 
@@ -10,6 +13,23 @@ class PendingFeedback(ContractModel):
     telegram_user_id: int
     conversation_id: str
     rating: int
+
+
+
+
+class SourceBundle(ContractModel):
+    token: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    request_id: Annotated[str, Field(min_length=1, max_length=128)]
+    telegram_user_id: Annotated[int, Field(strict=True, ge=1)]
+    sources: Annotated[tuple[SourceSummary, ...], Field(max_length=8)]
+
+
+class SourceState(Protocol):
+    async def read(
+        self, telegram_user_id: int, token: str
+    ) -> SourceBundle | None: ...
+
+    async def write(self, value: SourceBundle) -> None: ...
 
 
 class FeedbackState(Protocol):
@@ -72,6 +92,34 @@ class RedisFeedbackState:
 
     async def delete(self, telegram_user_id: int) -> None:
         await self._client.delete(self.key(telegram_user_id))
+
+
+class RedisSourceState:
+    def __init__(self, client: FeedbackRedis, ttl_seconds: int) -> None:
+        self._client = client
+        self._ttl_seconds = ttl_seconds
+
+    @staticmethod
+    def key(telegram_user_id: int, token: str) -> str:
+        return f"mvp-v2:source-bundle:{telegram_user_id}:{token}"
+
+    async def read(
+        self, telegram_user_id: int, token: str
+    ) -> SourceBundle | None:
+        payload = await self._client.get(self.key(telegram_user_id, token))
+        if payload is None:
+            return None
+        bundle = SourceBundle.model_validate_json(payload)
+        if bundle.telegram_user_id != telegram_user_id or bundle.token != token:
+            return None
+        return bundle
+
+    async def write(self, value: SourceBundle) -> None:
+        await self._client.setex(
+            self.key(value.telegram_user_id, value.token),
+            self._ttl_seconds,
+            value.model_dump_json(),
+        )
 
 
 class RedisConversationState:

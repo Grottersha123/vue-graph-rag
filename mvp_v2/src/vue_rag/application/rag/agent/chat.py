@@ -5,6 +5,7 @@ from typing import Final, Protocol
 from vue_rag.application.dto.chat import ChatAnswer, ChatRequest, Citation
 from vue_rag.application.dto.retrieval import Evidence, SearchRequest
 from vue_rag.application.rag.agent.answer_rendering import (
+    citation_label,
     referenced_numbers,
     render_answer,
 )
@@ -65,7 +66,15 @@ class ChatService:
         evidence = self._search.search(request.search)
         if not evidence:
             return _insufficient_evidence_answer()
-        evidence = evidence[: self._max_evidence_items]
+        evidence = _evidence_within_budget(
+            request.question,
+            evidence[: self._max_evidence_items],
+            max_evidence_chars=self._max_evidence_chars,
+            max_prompt_chars=self._max_prompt_chars,
+            template=self._prompt_template,
+        )
+        if not evidence:
+            return _insufficient_evidence_answer()
         if (
             not request.authorization.allow
             or request.authorization.operation != "generation"
@@ -87,7 +96,8 @@ class ChatService:
             referenced = referenced_numbers(raw_answer, len(evidence))
         answer = render_answer(raw_answer, evidence)
         citations = tuple(
-            _citation(number, evidence[number - 1]) for number in referenced
+            _citation(number, ordinal, evidence[number - 1])
+            for ordinal, number in enumerate(referenced, start=1)
         )
         selected_evidence = tuple(evidence[number - 1] for number in referenced)
         return ChatAnswer(
@@ -126,6 +136,42 @@ class ChatService:
         )
 
 
+def _evidence_within_budget(
+    question: str,
+    evidence: tuple[Evidence, ...],
+    *,
+    max_evidence_chars: int,
+    max_prompt_chars: int,
+    template: PromptTemplate,
+) -> tuple[Evidence, ...]:
+    selected: list[Evidence] = []
+    total = 0
+    for item in evidence:
+        item_chars = len(item.text)
+        if total + item_chars > max_evidence_chars:
+            break
+        candidate = (*selected, item)
+        try:
+            prompt = build_chat_prompt(
+                question,
+                candidate,
+                max_evidence_chars=max_evidence_chars,
+                max_prompt_chars=max_prompt_chars,
+                template=template,
+            )
+            build_citation_retry_prompt(
+                prompt,
+                len(candidate),
+                max_prompt_chars=max_prompt_chars,
+                template=template,
+            )
+        except ChatError:
+            break
+        selected.append(item)
+        total += item_chars
+    return tuple(selected)
+
+
 def _insufficient_evidence_answer() -> ChatAnswer:
     return ChatAnswer(
         answer=NOT_ENOUGH_EVIDENCE,
@@ -135,10 +181,16 @@ def _insufficient_evidence_answer() -> ChatAnswer:
     )
 
 
-def _citation(number: int, evidence: Evidence) -> Citation:
+def _citation(number: int, ordinal: int, evidence: Evidence) -> Citation:
     return Citation(
         number=number,
+        ordinal=ordinal,
+        label=citation_label(ordinal, evidence),
         evidence_id=evidence.embedding_id,
+        source_kind=evidence.source_kind,
+        external_id=evidence.external_id,
+        subject_kind=evidence.subject.kind.value,
+        subject_id=evidence.subject.id,
         score=evidence.score,
         matched_chunk_position=evidence.matched_chunk_position,
         document_chunk_count=evidence.document_chunk_count,
@@ -149,4 +201,5 @@ def _citation(number: int, evidence: Evidence) -> Citation:
         version=evidence.version,
         source_url=evidence.source_url,
         local_path=evidence.local_path,
+        excerpt=evidence.text[:3_000],
     )

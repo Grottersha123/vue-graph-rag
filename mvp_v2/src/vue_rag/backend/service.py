@@ -7,8 +7,8 @@ from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Protocol
 
-from vue_rag.application.dto.chat import ChatAnswer, ChatRequest
-from vue_rag.application.dto.retrieval import EmbeddingPurpose, Evidence, SearchRequest
+from vue_rag.application.dto.chat import ChatAnswer, ChatRequest, Citation
+from vue_rag.application.dto.retrieval import EmbeddingPurpose, SearchRequest
 from vue_rag.application.dump_lifecycle.manifests import DatabaseManifest
 from vue_rag.application.ingestion_contracts import ModelAuthorization
 from vue_rag.application.rag.agent.prompts import PromptTemplate
@@ -249,7 +249,7 @@ class GatewayChatService:
         response = MessageResponse(
             request_id=request.request_id,
             answer=answer.answer,
-            sources=tuple(self._source(item) for item in answer.evidence),
+            sources=tuple(self._source(item) for item in answer.citations),
             profile_id=template.name,
             prompt_version=template.name,
             duration_ms=self._duration_ms(started_ns),
@@ -445,12 +445,21 @@ class GatewayChatService:
         return max(0, (time.monotonic_ns() - started_ns) // 1_000_000)
 
     @staticmethod
-    def _source(evidence: Evidence) -> SourceSummary:
+    def _source(citation: Citation) -> SourceSummary:
         return SourceSummary(
-            evidence_id=evidence.embedding_id,
-            document_id=evidence.document_id,
-            title=evidence.document_title,
-            source_url=evidence.source_url,
-            local_path=evidence.local_path,
-            score=evidence.score,
+            ordinal=citation.ordinal,
+            label=citation.label,
+            evidence_id=citation.evidence_id,
+            source_kind=citation.source_kind,
+            external_id=citation.external_id,
+            subject_kind=citation.subject_kind,
+            subject_id=citation.subject_id,
+            document_id=citation.document_id,
+            title=citation.document_title,
+            matched_chunk_position=citation.matched_chunk_position,
+            context_scope=citation.context_scope,
+            source_url=citation.source_url,
+            local_path=citation.local_path,
+            score=citation.score,
+            excerpt=citation.excerpt,
         )

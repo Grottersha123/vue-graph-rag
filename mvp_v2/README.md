@@ -59,7 +59,10 @@ TELEGRAM_ALLOWED_USER_IDS=123456789
 Optional settings include:
 
 - `MVP_V2_OLLAMA_BASE_URL`;
+- `MVP_V2_OLLAMA_ALLOWED_LAN_HOSTS` for an explicitly authorized Ollama
+  hostname on another server; public and private non-loopback addresses are supported;
 - `MVP_V2_OLLAMA_TIMEOUT_SECONDS`;
+- `MVP_V2_TELEGRAM_REQUEST_TIMEOUT_SECONDS` for slow primary/fallback generation;
 - `MVP_V2_MODEL_CONCURRENCY`;
 - `MVP_V2_MINIMUM_SIMILARITY_SCORE`;
 - `MVP_V2_DATABASES_DIRECTORY` when database artifacts are outside the default
