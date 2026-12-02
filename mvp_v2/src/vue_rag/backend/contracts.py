@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from vue_rag.application.dto.retrieval import ContextScope
 from vue_rag.domain.base import ContractModel
 from vue_rag.ports.models import FallbackReason
 
@@ -37,12 +38,28 @@ class MessageRequest(ContractModel):
 
 
 class SourceSummary(ContractModel):
+    ordinal: Annotated[int, Field(strict=True, ge=1, le=100)]
+    label: Annotated[str, Field(pattern=r"^[DFO]-[1-9]\d{0,2}$")]
     evidence_id: str
+    source_kind: Literal["documentation", "faq", "other"]
+    external_id: str
+    subject_kind: Literal["chunk", "asset"]
+    subject_id: str
     document_id: str
     title: str
+    matched_chunk_position: Annotated[int, Field(strict=True, ge=0)] | None
+    context_scope: ContextScope
     source_url: str
     local_path: str
-    score: float
+    score: Annotated[float, Field(strict=True, allow_inf_nan=False)]
+    excerpt: Annotated[str, Field(min_length=1, max_length=3_000)]
+
+    @model_validator(mode="after")
+    def label_matches_metadata(self) -> SourceSummary:
+        prefixes = {"documentation": "D", "faq": "F", "other": "O"}
+        if self.label != f"{prefixes[self.source_kind]}-{self.ordinal}":
+            raise ValueError("source label must match source kind and ordinal")
+        return self
 
 
 class MessageResponse(ContractModel):

@@ -59,7 +59,10 @@ TELEGRAM_ALLOWED_USER_IDS=123456789
 Optional settings include:
 
 - `MVP_V2_OLLAMA_BASE_URL`;
+- `MVP_V2_OLLAMA_ALLOWED_LAN_HOSTS` for an explicitly authorized Ollama
+  hostname on another server; public and private non-loopback addresses are supported;
 - `MVP_V2_OLLAMA_TIMEOUT_SECONDS`;
+- `MVP_V2_TELEGRAM_REQUEST_TIMEOUT_SECONDS` for slow primary/fallback generation;
 - `MVP_V2_MODEL_CONCURRENCY`;
 - `MVP_V2_MINIMUM_SIMILARITY_SCORE`;
 - `MVP_V2_DATABASES_DIRECTORY` when database artifacts are outside the default
@@ -256,6 +259,7 @@ UV_PROJECT_ENVIRONMENT=/tmp/vue-graph-rag-mvp-v2/.venv \
 - Optional graph fields: [`docs/graph-fields.md`](docs/graph-fields.md)
 - Package ownership map: [`docs/module-map.md`](docs/module-map.md)
 - OpenSpec workflow: [`docs/openspec-token-efficient-workflow.md`](docs/openspec-token-efficient-workflow.md)
+- Ubuntu deployment: [`docs/ubuntu-deployment.md`](docs/ubuntu-deployment.md)
 
 When runtime contracts or DTOs change, restart long-lived Python processes and
 notebooks. Validate their construction path in a fresh interpreter before reuse.

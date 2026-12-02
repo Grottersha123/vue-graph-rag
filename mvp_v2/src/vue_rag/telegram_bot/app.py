@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from secrets import token_hex
 from uuid import uuid4
 
 import redis
@@ -11,13 +13,25 @@ from aiogram.types import CallbackQuery, Message
 
 from vue_rag.backend.audit import TelegramAudit
 from vue_rag.backend.contracts import MessageRequest
+from vue_rag.telegram_bot.answer_delivery import split_answer
 from vue_rag.telegram_bot.audit import TelegramEventRecorder
 from vue_rag.telegram_bot.client import HttpBackendClient, TelegramGatewayError
 from vue_rag.telegram_bot.feedback import TelegramFeedbackController
-from vue_rag.telegram_bot.keyboards import feedback_keyboard, profile_keyboard
-from vue_rag.telegram_bot.state import ConversationState, RedisFeedbackState
+from vue_rag.telegram_bot.keyboards import (
+    answer_keyboard,
+    profile_keyboard,
+    source_url_keyboard,
+)
+from vue_rag.telegram_bot.source_details import render_source_details, safe_source_url
+from vue_rag.telegram_bot.state import (
+    ConversationState,
+    RedisFeedbackState,
+    SourceBundle,
+    SourceState,
+)
 
 _LOGGER = logging.getLogger("vue_rag.telegram.controller")
+_SOURCE_CALLBACK = re.compile(r"source:([0-9a-f]{32}):([1-9]\d{0,2})\Z")
 
 
 class ActiveConversationState:
@@ -44,6 +58,9 @@ class TelegramController:
         audit: TelegramAudit,
         allowed_user_ids: frozenset[int],
         conversation_state: ConversationState | None = None,
+        source_state: SourceState | None = None,
+        debug_sources: bool = False,
+        support_contact: str = "@veu_support",
     ) -> None:
         self._backend = backend
         self._events = TelegramEventRecorder(audit)
@@ -53,8 +70,13 @@ class TelegramController:
             events=self._events,
             allowed_user_ids=allowed_user_ids,
         )
+        if debug_sources and source_state is None:
+            raise ValueError("source state is required when debug sources are enabled")
         self._allowed_user_ids = allowed_user_ids
         self._conversation_state = conversation_state or ActiveConversationState()
+        self._source_state = source_state
+        self._debug_sources = debug_sources
+        self._support_contact = support_contact
 
     @property
     def feedback(self) -> TelegramFeedbackController:
@@ -151,6 +173,7 @@ class TelegramController:
                 delivery_status="skipped",
             )
             return
+        processing_notice: Message | None = None
         try:
             resumed_after_inactivity = await self._conversation_state.mark_active(
                 sender.id
@@ -176,6 +199,18 @@ class TelegramController:
                     related_request_id=pending.request_id,
                 )
                 return
+            processing_notice = await message.answer(
+                "⏳ Обрабатываю запрос. Пожалуйста, подождите."
+            )
+            self._events.transport(
+                status="sent",
+                request_id=request_id,
+                user_id=sender.id,
+                chat_id=message.chat.id,
+                source_message_id=message.message_id,
+                action="processing_notified",
+                delivery_status="sent",
+            )
             response = await self._backend.send_message(
                 MessageRequest(
                     request_id=request_id,
@@ -205,10 +240,53 @@ class TelegramController:
                     action="fallback_notified",
                     delivery_status="sent",
                 )
-            await message.answer(
-                response.answer,
-                reply_markup=feedback_keyboard(response.request_id),
-            )
+            bundle_token: str | None = None
+            if self._debug_sources and response.sources:
+                bundle_token = token_hex(16)
+                assert self._source_state is not None
+                try:
+                    await self._source_state.write(
+                        SourceBundle(
+                            token=bundle_token,
+                            request_id=response.request_id,
+                            telegram_user_id=sender.id,
+                            sources=response.sources,
+                        )
+                    )
+                except (redis.RedisError, ValueError) as error:
+                    self._events.error(
+                        request_id=request_id,
+                        conversation_id=str(message.chat.id),
+                        operation="source_state_write",
+                        error_code="service_unavailable",
+                        exception=error,
+                    )
+                    bundle_token = None
+            answer_text = response.answer
+            if not response.sources:
+                answer_text = (
+                    f"{answer_text}\n\n"
+                    "Если вопрос остаётся нерешённым, обратитесь в поддержку: "
+                    f"{self._support_contact}"
+                )
+            source_by_label = {source.label: source for source in response.sources}
+            answer_parts = split_answer(answer_text, response.sources)
+            for index, part in enumerate(answer_parts):
+                part_sources = tuple(
+                    source_by_label[label]
+                    for label in part.source_labels
+                    if label in source_by_label
+                )
+                await message.answer(
+                    part.html,
+                    parse_mode="HTML",
+                    reply_markup=answer_keyboard(
+                        response.request_id,
+                        part_sources,
+                        bundle_token,
+                        include_feedback=index == len(answer_parts) - 1,
+                    ),
+                )
             self._events.transport(
                 status="sent",
                 request_id=request_id,
@@ -218,6 +296,8 @@ class TelegramController:
                 action="answer_sent",
                 delivery_status="sent",
             )
+            await self._delete_processing_notice(processing_notice, request_id)
+            processing_notice = None
         except (
             TelegramGatewayError,
             TelegramAPIError,
@@ -236,7 +316,91 @@ class TelegramController:
                 request_id,
                 type(error).__name__,
             )
+            await self._delete_processing_notice(processing_notice, request_id)
             await message.answer("Сервис временно недоступен. Попробуйте позже.")
+
+    @staticmethod
+    async def _delete_processing_notice(
+        processing_notice: Message | None, request_id: str
+    ) -> None:
+        if processing_notice is None:
+            return
+        try:
+            await processing_notice.delete()
+        except TelegramAPIError as error:
+            _LOGGER.warning(
+                "processing notice deletion failed request_id=%s error_type=%s",
+                request_id,
+                type(error).__name__,
+            )
+
+    async def source(self, callback: CallbackQuery, token: str, ordinal: int) -> None:
+        request_id, chat_id, source_message_id = self._events.begin_callback(
+            callback, action="source_requested"
+        )
+        sender = callback.from_user
+        if sender.id not in self._allowed_user_ids:
+            await callback.answer("Доступ запрещён.", show_alert=True)
+            self._events.transport(
+                status="skipped",
+                request_id=request_id,
+                user_id=sender.id,
+                chat_id=chat_id,
+                source_message_id=source_message_id,
+                action="allowlist_rejected",
+                delivery_status="skipped",
+            )
+            return
+        message = callback.message
+        if not isinstance(message, Message) or self._source_state is None:
+            await callback.answer("Источник недоступен.", show_alert=True)
+            return
+        try:
+            bundle = await self._source_state.read(sender.id, token)
+            if bundle is None:
+                await callback.answer(
+                    "Сведения об источнике устарели.", show_alert=True
+                )
+                self._events.transport(
+                    status="skipped",
+                    request_id=request_id,
+                    user_id=sender.id,
+                    chat_id=chat_id,
+                    source_message_id=source_message_id,
+                    action="source_expired",
+                    delivery_status="skipped",
+                )
+                return
+            source = next(
+                (item for item in bundle.sources if item.ordinal == ordinal), None
+            )
+            if source is None:
+                await callback.answer("Источник недоступен.", show_alert=True)
+                return
+            url = safe_source_url(source.source_url)
+            await message.answer(
+                render_source_details(source),
+                reply_markup=None if url is None else source_url_keyboard(url),
+            )
+            await callback.answer()
+            self._events.transport(
+                status="sent",
+                request_id=request_id,
+                user_id=sender.id,
+                chat_id=chat_id,
+                source_message_id=source_message_id,
+                action="source_sent",
+                delivery_status="sent",
+                related_request_id=bundle.request_id,
+            )
+        except (TelegramAPIError, redis.RedisError, ValueError):
+            self._events.error(
+                request_id=request_id,
+                conversation_id=str(chat_id),
+                operation="source_details",
+                error_code="service_unavailable",
+            )
+            await callback.answer("Источник временно недоступен.", show_alert=True)
 
     async def profiles(self, message: Message) -> None:
         sender = message.from_user
@@ -377,6 +541,18 @@ def build_dispatcher(controller: TelegramController) -> Dispatcher:
     @router.message(Command("profiles"))
     async def profiles(message: Message) -> None:
         await controller.profiles(message)
+
+    @router.callback_query(F.data.startswith("source:"))
+    async def source(callback: CallbackQuery) -> None:
+        match = _SOURCE_CALLBACK.fullmatch(callback.data or "")
+        if match is None:
+            await callback.answer("Источник недоступен.", show_alert=True)
+            return
+        ordinal = int(match.group(2))
+        if ordinal > 100:
+            await callback.answer("Источник недоступен.", show_alert=True)
+            return
+        await controller.source(callback, match.group(1), ordinal)
 
     @router.callback_query(F.data.startswith("profile:"))
     async def profile(callback: CallbackQuery) -> None:

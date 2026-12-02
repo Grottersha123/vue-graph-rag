@@ -82,9 +82,14 @@ def _is_loopback_address(value: str) -> bool:
     return address is not None and address.is_loopback
 
 
-def _is_private_address(value: str) -> bool:
+def _is_authorized_remote_address(value: str) -> bool:
     address = _parsed_address(value)
-    return address is not None and (address.is_private or address.is_link_local)
+    return address is not None and not (
+        address.is_loopback
+        or address.is_unspecified
+        or address.is_multicast
+        or address.is_reserved
+    )
 
 
 def _host_header(hostname: str, port: int) -> str:
@@ -105,7 +110,7 @@ class LocalHttpTransport:
     ) -> None:
         parsed = urlparse(base_url)
         hostname = parsed.hostname.casefold() if parsed.hostname else None
-        normalized_lan_hosts = frozenset(
+        normalized_allowed_hosts = frozenset(
             item.casefold() for item in allowed_lan_hosts if item == item.strip()
         )
         if (
@@ -130,14 +135,14 @@ class LocalHttpTransport:
             ):
                 raise ValueError("Ollama localhost must resolve only to loopback")
         else:
-            if hostname not in normalized_lan_hosts:
-                raise ValueError("Ollama LAN host requires explicit authorization")
+            if hostname not in normalized_allowed_hosts:
+                raise ValueError("Ollama host requires explicit authorization")
             addresses = resolve(hostname, port)
             if not addresses or any(
-                not _is_private_address(item) for item in addresses
+                not _is_authorized_remote_address(item) for item in addresses
             ):
                 raise ValueError(
-                    "Ollama LAN host must resolve only to private addresses"
+                    "Ollama host must resolve only to non-loopback unicast addresses"
                 )
         self._hostname = hostname
         self._address = addresses[0]

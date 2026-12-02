@@ -6,7 +6,7 @@ PODMAN_COMPOSE ?= podman-compose
 CURL ?= curl
 OPENSSL ?= openssl
 PYTHON ?= python3
-API_PORT ?= 8000
+API_PORT ?= 8010
 API_URL ?= http://127.0.0.1:$(API_PORT)
 PROJECT_NAME ?= mvp_v2
 BACKEND_CONTAINER ?= $(PROJECT_NAME)_backend_1
@@ -18,9 +18,11 @@ EXPLORER_IMAGE ?= ghcr.io/ladybugdb/explorer:latest
 EXPLORER_PORT ?= 8000
 EXPLORER_DATABASE_ROOT ?= runtime/databases
 EXPLORER_DATABASE ?=
+UBUNTU_DEPLOY_SCRIPT ?= ./scripts/deploy_ubuntu.sh
+UBUNTU_DATABASE ?= runtime/databases/onboarding-faq-rag-metadata.lbdb
 REQUIRED_ENV := MVP_V2_DATABASE_NAME MVP_V2_CHAT_MODEL MVP_V2_CHAT_MODEL_VERSION TELEGRAM_ALLOWED_USER_IDS
 
-.PHONY: help tools env-check secrets secrets-check config build deploy up wait status health explorer diagnose-models logs export-logs down clean
+.PHONY: help tools env-check secrets secrets-check config build deploy deploy-ubuntu dry-run-ubuntu up wait status health explorer diagnose-models logs export-logs down clean
 
 help: ## Show the available gateway commands.
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -72,11 +74,18 @@ config: tools env-check secrets-check ## Validate the resolved Compose configura
 build: config ## Build backend and Telegram images.
 	@$(PODMAN_COMPOSE) build
 
-deploy: tools env-check secrets ## Build, start, and wait for backend readiness.
+deploy: tools env-check secrets ## Build, start, and wait for local backend readiness.
 	@$(PODMAN_COMPOSE) config >/dev/null
-	@$(PODMAN_COMPOSE) up --build --force-recreate -d
+	@$(PODMAN_COMPOSE) up --build --force-recreate -d >/dev/null 2>&1 \
+		|| { echo "local Compose startup failed; inspect container logs" >&2; exit 1; }
 	@$(MAKE) --no-print-directory wait
 	@echo "Gateway deployment ready"
+
+deploy-ubuntu: ## Deploy current .env, secrets, code, and database to Ubuntu.
+	@$(UBUNTU_DEPLOY_SCRIPT) deploy --database "$(UBUNTU_DATABASE)"
+
+dry-run-ubuntu: ## Preview the Ubuntu deployment without changing the server.
+	@$(UBUNTU_DEPLOY_SCRIPT) dry-run --database "$(UBUNTU_DATABASE)"
 
 up: deploy ## Alias for the deployment and readiness workflow.
 

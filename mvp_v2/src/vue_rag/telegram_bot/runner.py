@@ -18,6 +18,7 @@ from vue_rag.telegram_bot.state import (
     FeedbackRedis,
     RedisConversationState,
     RedisFeedbackState,
+    RedisSourceState,
 )
 
 
@@ -45,6 +46,11 @@ async def run_polling(settings: TelegramSettings) -> None:
                 cast(ConversationRedis, redis_client),
                 settings.session_inactivity_seconds,
             ),
+            source_state=RedisSourceState(
+                cast(FeedbackRedis, redis_client), settings.source_ttl_seconds
+            ),
+            debug_sources=settings.debug_sources,
+            support_contact=settings.support_contact,
         )
         bot = Bot(token=settings.bot_token)
         try:

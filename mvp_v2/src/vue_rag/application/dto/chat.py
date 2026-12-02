@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
@@ -31,7 +31,13 @@ class ChatRequest(ContractModel):
 
 class Citation(ContractModel):
     number: Annotated[int, Field(strict=True, ge=1, le=100)]
+    ordinal: Annotated[int, Field(strict=True, ge=1, le=100)]
+    label: Annotated[str, Field(pattern=r"^[DFO]-[1-9]\d{0,2}$")]
     evidence_id: EntityId
+    source_kind: Literal["documentation", "faq", "other"]
+    external_id: str
+    subject_kind: Literal["chunk", "asset"]
+    subject_id: EntityId
     score: Annotated[float, Field(strict=True, allow_inf_nan=False)]
     matched_chunk_position: Annotated[int, Field(strict=True, ge=0)] | None
     document_chunk_count: Annotated[int, Field(strict=True, ge=0)]
@@ -42,6 +48,14 @@ class Citation(ContractModel):
     version: Annotated[int, Field(strict=True, ge=1)]
     source_url: str
     local_path: str
+    excerpt: Annotated[RequiredMultilineText, Field(max_length=3_000)]
+
+    @model_validator(mode="after")
+    def label_matches_metadata(self) -> Citation:
+        prefixes = {"documentation": "D", "faq": "F", "other": "O"}
+        if self.label != f"{prefixes[self.source_kind]}-{self.ordinal}":
+            raise ValueError("citation label must match source kind and ordinal")
+        return self
 
 
 class ChatAnswer(ContractModel):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import TypeVar
 
 import httpx
@@ -60,17 +61,24 @@ class HttpBackendClient:
     async def _request(
         self, method: str, path: str, *, json: dict[str, object] | None = None
     ) -> httpx.Response:
-        try:
-            response = await self._client.request(
-                method,
-                f"{self._backend_url}{path}",
-                json=json,
-                headers={"Authorization": self._authorization},
-            )
-            response.raise_for_status()
-            return response
-        except httpx.HTTPError as error:
-            raise TelegramGatewayError("local backend request failed") from error
+        for attempt in range(2):
+            try:
+                response = await self._client.request(
+                    method,
+                    f"{self._backend_url}{path}",
+                    json=json,
+                    headers={"Authorization": self._authorization},
+                )
+                response.raise_for_status()
+                return response
+            except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+                if attempt == 0:
+                    await asyncio.sleep(0.25)
+                    continue
+                raise TelegramGatewayError("local backend request failed") from error
+            except httpx.HTTPError as error:
+                raise TelegramGatewayError("local backend request failed") from error
+        raise AssertionError("backend retry loop exhausted")
 
     @staticmethod
     def _parse(response: httpx.Response, contract: type[ResponseT]) -> ResponseT:

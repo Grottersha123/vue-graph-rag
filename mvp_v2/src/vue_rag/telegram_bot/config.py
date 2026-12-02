@@ -33,6 +33,32 @@ def _allowed_users(values: Mapping[str, str]) -> frozenset[int]:
     return identities
 
 
+
+
+def _strict_bool(values: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = values.get(name, str(default).lower()).strip().lower()
+    if raw == "true":
+        return True
+    if raw == "false":
+        return False
+    raise ConfigurationError(f"{name} must be true or false")
+
+
+def _support_contact(values: Mapping[str, str]) -> str:
+    contact = values.get(
+        "MVP_V2_TELEGRAM_SUPPORT_CONTACT", "@veu_support"
+    ).strip()
+    if (
+        not contact
+        or len(contact) > 128
+        or any(ord(character) < 32 or ord(character) == 127 for character in contact)
+    ):
+        raise ConfigurationError(
+            "MVP_V2_TELEGRAM_SUPPORT_CONTACT must be 1-128 plain-text characters"
+        )
+    return contact
+
+
 def _backend_url(value: str) -> str:
     parsed = urlsplit(value)
     if parsed.scheme != "http" or parsed.hostname not in {
@@ -53,8 +79,11 @@ class TelegramSettings:
     redis_url: str
     audit_directory: Path
     allowed_user_ids: frozenset[int]
-    request_timeout_seconds: float = 60.0
+    request_timeout_seconds: float = 180.0
     feedback_ttl_seconds: int = 900
+    source_ttl_seconds: int = 900
+    debug_sources: bool = False
+    support_contact: str = "@veu_support"
     session_inactivity_seconds: int = 3_600
     log_level: LogLevel = "ERROR"
 
@@ -72,11 +101,20 @@ class TelegramSettings:
         feedback_ttl = bounded_positive_int(
             source, "MVP_V2_FEEDBACK_TTL_SECONDS", 900, maximum=86_400
         )
+        source_ttl = bounded_positive_int(
+            source, "MVP_V2_TELEGRAM_SOURCE_TTL_SECONDS", 900, maximum=86_400
+        )
         session_inactivity = bounded_positive_int(
             source,
             "MVP_V2_SESSION_INACTIVITY_SECONDS",
             3_600,
             maximum=2_592_000,
+        )
+        request_timeout = bounded_positive_int(
+            source,
+            "MVP_V2_TELEGRAM_REQUEST_TIMEOUT_SECONDS",
+            180,
+            maximum=600,
         )
         return cls(
             bot_token=token,
@@ -91,7 +129,13 @@ class TelegramSettings:
                 source.get("MVP_V2_GATEWAY_LOG_DIRECTORY", "runtime/logs/gateway")
             ),
             allowed_user_ids=_allowed_users(source),
+            request_timeout_seconds=float(request_timeout),
             feedback_ttl_seconds=feedback_ttl,
+            source_ttl_seconds=source_ttl,
+            debug_sources=_strict_bool(
+                source, "MVP_V2_TELEGRAM_DEBUG_SOURCES", False
+            ),
+            support_contact=_support_contact(source),
             session_inactivity_seconds=session_inactivity,
             log_level=parse_log_level(source),
         )
