@@ -28,12 +28,9 @@ services:
     command: ["python", "-m", "vue_rag.backend"]
     restart: unless-stopped
     userns_mode: "keep-id:uid=10001,gid=10001"
-    depends_on:
-      redis:
-        condition: service_healthy
     networks: [gateway]
     ports:
-      - "127.0.0.1:${MVP_V2_API_PORT:-8000}:8000"
+      - "127.0.0.1:${MVP_V2_API_PORT:-8010}:8000"
     environment:
       MVP_V2_API_HOST: "0.0.0.0"
       MVP_V2_API_PORT: "8000"
@@ -85,11 +82,6 @@ services:
     command: ["python", "-m", "vue_rag.telegram_bot"]
     restart: unless-stopped
     userns_mode: "keep-id:uid=10001,gid=10001"
-    depends_on:
-      backend:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     networks: [gateway]
     environment:
       MVP_V2_BACKEND_URL: "http://backend:8000"

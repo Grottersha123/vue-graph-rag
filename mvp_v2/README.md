@@ -259,6 +259,7 @@ UV_PROJECT_ENVIRONMENT=/tmp/vue-graph-rag-mvp-v2/.venv \
 - Optional graph fields: [`docs/graph-fields.md`](docs/graph-fields.md)
 - Package ownership map: [`docs/module-map.md`](docs/module-map.md)
 - OpenSpec workflow: [`docs/openspec-token-efficient-workflow.md`](docs/openspec-token-efficient-workflow.md)
+- Ubuntu deployment: [`docs/ubuntu-deployment.md`](docs/ubuntu-deployment.md)
 
 When runtime contracts or DTOs change, restart long-lived Python processes and
 notebooks. Validate their construction path in a fresh interpreter before reuse.
