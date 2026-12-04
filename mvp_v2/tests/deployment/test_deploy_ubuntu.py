@@ -15,11 +15,62 @@ FILTER = PROJECT_ROOT / "scripts" / "deploy" / "rsync-release.filter"
 COMPATIBLE_COMPOSE = """services:
   backend:
     volumes:
-      - source: ${MVP_V2_GATEWAY_LOG_HOST_PATH}
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
         target: /var/lib/mvp-v2/gateway-logs
   telegram:
     volumes:
-      - source: ${MVP_V2_GATEWAY_LOG_HOST_PATH}
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /var/lib/mvp-v2/gateway-logs
+"""
+MISMATCHED_LOG_BIND_COMPOSE = """services:
+  backend:
+    volumes:
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /tmp/not-gateway-logs
+      - type: bind
+        source: /tmp/static-logs
+        target: /var/lib/mvp-v2/gateway-logs
+  telegram:
+    volumes:
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /var/lib/mvp-v2/gateway-logs
+"""
+DECOY_SERVICE_COMPOSE = """x-decoy:
+  backend:
+    volumes:
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /var/lib/mvp-v2/gateway-logs
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: /tmp/static-logs
+        target: /var/lib/mvp-v2/gateway-logs
+  telegram:
+    volumes:
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /var/lib/mvp-v2/gateway-logs
+"""
+DUPLICATE_VOLUMES_COMPOSE = """services:
+  backend:
+    volumes:
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
+        target: /var/lib/mvp-v2/gateway-logs
+    volumes:
+      - type: bind
+        source: /tmp/static-logs
+        target: /var/lib/mvp-v2/gateway-logs
+  telegram:
+    volumes:
+      - type: bind
+        source: "${MVP_V2_GATEWAY_LOG_HOST_PATH:-./runtime/logs/gateway}"
         target: /var/lib/mvp-v2/gateway-logs
 """
 
@@ -398,19 +449,8 @@ def test_artificial_failure_after_activation_restores_previous_pointers(
         """#!/usr/bin/env bash
 set -eu
 if [[ " $* " == *" config "* ]]; then
-    cat <<JSON
-{"services": {
-  "backend": {"volumes": [{
-    "source": "$FAKE_REMOTE_ROOT/logs/gateway",
-    "target": "/var/lib/mvp-v2/gateway-logs"
-  }]},
-  "telegram": {"volumes": [{
-    "source": "$FAKE_REMOTE_ROOT/logs/gateway",
-    "target": "/var/lib/mvp-v2/gateway-logs"
-  }]}
-}}
-JSON
-    exit 0
+    printf 'non-json config output\n'
+    exit 97
 fi
 count=0
 [[ -f "$FAKE_COMPOSE_COUNT" ]] && count="$(cat "$FAKE_COMPOSE_COUNT")"
@@ -438,7 +478,6 @@ exit 1
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
     environment["FAKE_COMPOSE_COUNT"] = str(compose_count)
     environment["FAKE_CURL_COUNT"] = str(curl_count)
-    environment["FAKE_REMOTE_ROOT"] = str(root)
 
     result = subprocess.run(
         [
@@ -521,8 +560,19 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@pytest.mark.parametrize(
+    ("compose_content", "expected_returncode"),
+    [
+        (COMPATIBLE_COMPOSE, 58),
+        (MISMATCHED_LOG_BIND_COMPOSE, 45),
+        (DECOY_SERVICE_COMPOSE, 45),
+        (DUPLICATE_VOLUMES_COMPOSE, 45),
+    ],
+)
 def test_failed_first_activation_removes_unready_pointers_and_env(
     tmp_path: Path,
+    compose_content: str,
+    expected_returncode: int,
 ) -> None:
     root = tmp_path / "remote"
     for name in (
@@ -536,9 +586,7 @@ def test_failed_first_activation_removes_unready_pointers_and_env(
         (root / name).mkdir(parents=True, exist_ok=True)
     release_tmp = root / "releases" / "release-1.tmp"
     (release_tmp / "src").mkdir(parents=True)
-    (release_tmp / "docker-compose.yml").write_text(
-        COMPATIBLE_COMPOSE, encoding="utf-8"
-    )
+    (release_tmp / "docker-compose.yml").write_text(compose_content, encoding="utf-8")
     database_tmp = root / "databases" / "release-1.tmp" / "support.lbdb"
     database_tmp.mkdir(parents=True)
     database_file = database_tmp / "database.lbug"
@@ -563,26 +611,14 @@ def test_failed_first_activation_removes_unready_pointers_and_env(
         """#!/usr/bin/env bash
 set -eu
 if [[ " $* " == *" config "* ]]; then
-    cat <<JSON
-{"services": {
-  "backend": {"volumes": [{
-    "source": "$FAKE_REMOTE_ROOT/logs/gateway",
-    "target": "/var/lib/mvp-v2/gateway-logs"
-  }]},
-  "telegram": {"volumes": [{
-    "source": "$FAKE_REMOTE_ROOT/logs/gateway",
-    "target": "/var/lib/mvp-v2/gateway-logs"
-  }]}
-}}
-JSON
-    exit 0
+    printf 'non-json config output\n'
+    exit 97
 fi
 exit 1
 """,
     )
     environment = os.environ.copy()
     environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
-    environment["FAKE_REMOTE_ROOT"] = str(root)
     result = subprocess.run(
         [
             "bash",
@@ -602,7 +638,7 @@ exit 1
         check=False,
     )
 
-    assert result.returncode == 58
+    assert result.returncode == expected_returncode
     assert not (root / "current").exists()
     assert not (root / "current-database").exists()
     assert not (root / "current-secrets").exists()
