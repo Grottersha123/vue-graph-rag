@@ -129,13 +129,6 @@ def _route(result: dict[str, object], answer: str) -> str:
     return "rag_answer"
 
 
-def _provenance_for(case: CaseInput, dump: VerifiedDump) -> tuple[dict[str, str], ...]:
-    # Case records do not contain document provenance; this is intentionally empty
-    # until a verified document match is supplied by the curation reviewer.
-    del case, dump
-    return ()
-
-
 def build_candidates(
     inputs: Iterable[CaseInput], dump: VerifiedDump, golden_questions: Iterable[str]
 ) -> tuple[CurationCandidate, ...]:

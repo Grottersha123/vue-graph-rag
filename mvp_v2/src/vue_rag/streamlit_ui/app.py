@@ -82,7 +82,7 @@ from vue_rag.application.rag.preparation.model_operations import (
     describe_asset,
 )
 from vue_rag.application.rag.retrieval.retrieval import SearchService
-from vue_rag.bootstrap.ui import UiRuntimeConfig, default_runtime_config
+from vue_rag.runtime_paths import UiRuntimeConfig, default_runtime_config
 from vue_rag.domain.graph import Asset, Document
 from vue_rag.domain.schema_registry import NODE_SPECS
 from vue_rag.domain.snapshot import GraphSnapshot
@@ -1730,8 +1730,10 @@ def _ladybug(config: UiRuntimeConfig | None) -> None:
         except (ValueError, OSError, RuntimeError, ValidationError):
             _record_error("Database build failed safely; no active DB was changed.")
     if config is not None:
+        script = Path(__file__).resolve().parents[3] / "scripts/provision_vector.py"
         st.code(
-            f'/tmp/vue-graph-rag-mvp-v2/.venv/bin/python -m vue_rag.bootstrap.provision_vector --home "{config.ladybug_home}" --yes'  # noqa: E501
+            f'/tmp/vue-graph-rag-mvp-v2/.venv/bin/python "{script}" '
+            f'--home "{config.ladybug_home}" --yes'
         )
 
 

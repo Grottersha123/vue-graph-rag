@@ -12,6 +12,7 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
+from vue_rag.adapters.filesystem.database import read_database_manifest
 from vue_rag.adapters.filesystem.dumps import FilesystemDumpRepository
 from vue_rag.adapters.filesystem.media import (
     FilesystemMediaDeleter,
@@ -32,7 +33,6 @@ from vue_rag.application.dto.deletion import (
     DeletionResult,
 )
 from vue_rag.application.dump_lifecycle.manifests import (
-    DATABASE_FORMAT,
     DatabaseManifest,
     DumpManifest,
 )
@@ -44,8 +44,7 @@ from vue_rag.application.ingestion_contracts import (
     IngestionRequest,
     SourceKind,
 )
-from vue_rag.application.json_encoding import canonical_json_bytes
-from vue_rag.bootstrap.ui import UiRuntimeConfig
+from vue_rag.runtime_paths import UiRuntimeConfig
 from vue_rag.domain.schema_registry import SCHEMA_PROFILE_SHA256
 from vue_rag.domain.snapshot import GraphSnapshot
 from vue_rag.ports.ladybug import ReplacementBuildError
@@ -197,22 +196,9 @@ def scan_database_manifests(root: Path) -> tuple[tuple[Path, DatabaseManifest], 
         return ()
     found: list[tuple[Path, DatabaseManifest]] = []
     for artifact in sorted(root.iterdir()):
-        if artifact.is_symlink() or not artifact.is_dir() or artifact.suffix != ".lbdb":
-            continue
-        manifest_path = artifact / "_mvp_v2_manifest.json"
         try:
-            raw = manifest_path.read_bytes()
-            manifest = DatabaseManifest.model_validate_json(raw)
-            if manifest.format != DATABASE_FORMAT:
-                continue
-            if manifest.schema_profile_sha256 != SCHEMA_PROFILE_SHA256:
-                continue
-            payload = manifest.canonical_payload()
-            if canonical_json_bytes(payload) != raw:
-                continue
-            if not (artifact / "database.lbug").is_file():
-                continue
-        except (OSError, ValueError, ValidationError):
+            manifest = read_database_manifest(artifact)
+        except (OSError, ValueError):
             continue
         found.append((artifact, manifest))
     return tuple(found)

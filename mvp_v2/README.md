@@ -248,7 +248,7 @@ If vector provisioning is needed, run it once with the same Ladybug home:
 
 ```console
 UV_PROJECT_ENVIRONMENT=/tmp/vue-graph-rag-mvp-v2/.venv \
-  uv run --project mvp_v2 python -m vue_rag.bootstrap.provision_vector \
+  uv run --project mvp_v2 python mvp_v2/scripts/provision_vector.py \
   --home mvp_v2/runtime/ladybug-home --yes
 ```
 
