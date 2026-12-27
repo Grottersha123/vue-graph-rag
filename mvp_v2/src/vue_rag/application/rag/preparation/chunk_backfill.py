@@ -36,6 +36,44 @@ def _sanitize_source_text(text: str) -> str:
     )
 
 
+def _legacy_split_text(
+    text: str, policy: ChunkPolicy = DEFAULT_CHUNK_POLICY
+) -> tuple[str, ...]:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return ()
+    chunks: list[str] = []
+    start = 0
+    while start < len(normalized):
+        limit = min(start + policy.max_characters, len(normalized))
+        end = limit
+        if limit < len(normalized):
+            candidates = [
+                normalized.rfind("\n\n", start, limit),
+                normalized.rfind("\n", start, limit),
+                normalized.rfind(" ", start, limit),
+            ]
+            end = max(
+                (
+                    item
+                    for item in candidates
+                    if item >= start + policy.minimum_characters
+                ),
+                default=limit,
+            )
+        value = normalized[start:end].strip()
+        if value:
+            chunks.append(value)
+        if end == len(normalized):
+            break
+        start = max(end - policy.overlap_characters, start + 1)
+    if len(chunks) > 1 and len(chunks[-1]) < policy.minimum_characters:
+        merged = (chunks[-2] + "\n" + chunks[-1]).strip()
+        if len(merged) <= policy.max_characters:
+            chunks[-2:] = [merged]
+    return tuple(chunks)
+
+
 def build_missing_chunks(
     snapshot: GraphSnapshot,
     resolver: VerifiedSourceReader,
@@ -61,6 +99,8 @@ def build_missing_chunks(
         raise ChunkBackfillError(
             "current Markdown versions have no source path: " + ", ".join(missing_paths)
         )
+    faq_docs = {doc.id for doc in snapshot.documents if doc.external_id.startswith("faq:")}
+    faq_versions = {rel.target_id for rel in snapshot.has_versions if rel.source_id in faq_docs}
     chunks = list(snapshot.chunks)
     chunks_by_id = {item.id: item for item in chunks}
     relations = list(snapshot.has_chunks)
@@ -73,6 +113,10 @@ def build_missing_chunks(
             raise ChunkBackfillError(
                 f"source file cannot be verified as UTF-8: {version.id}"
             ) from error
+        if version.id in faq_versions and text.startswith("<!-- source: "):
+            header, separator, body = text.partition("\n")
+            if separator and header.endswith(" -->") and body.lstrip().startswith("## "):
+                text = body.lstrip()
         generated = make_chunks(version.id, split_text(text, policy))
         if not generated:
             raise ChunkBackfillError(
@@ -84,6 +128,10 @@ def build_missing_chunks(
             for relation in relations
             if relation.source_id == version.id
         }
+        if not related_ids <= expected_ids:
+            # Older dumps used the window splitter. Repair only a reproducible layout.
+            generated = make_chunks(version.id, _legacy_split_text(text, policy))
+            expected_ids = {item.id for item in generated}
         if not related_ids <= expected_ids:
             raise ChunkBackfillError(
                 f"existing chunks conflict with verified source: {version.id}"
