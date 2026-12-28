@@ -36,6 +36,24 @@ def _sanitize_source_text(text: str) -> str:
     )
 
 
+def current_markdown_versions(
+    snapshot: GraphSnapshot,
+) -> tuple[graph.DocumentVersion, ...]:
+    markdown_documents = {
+        item.id for item in snapshot.documents if item.content_format == "markdown"
+    }
+    markdown_version_ids = {
+        relation.target_id
+        for relation in snapshot.has_versions
+        if relation.source_id in markdown_documents
+    }
+    return tuple(
+        version
+        for version in snapshot.document_versions
+        if version.id in markdown_version_ids and version.is_current
+    )
+
+
 def _legacy_split_text(
     text: str, policy: ChunkPolicy = DEFAULT_CHUNK_POLICY
 ) -> tuple[str, ...]:
@@ -79,21 +97,15 @@ def build_missing_chunks(
     resolver: VerifiedSourceReader,
     *,
     policy: ChunkPolicy = DEFAULT_CHUNK_POLICY,
+    target_version_ids: frozenset[str] | None = None,
 ) -> GraphSnapshot:
-    """Create deterministic chunks for current text versions without chunks."""
-    markdown_documents = {
-        item.id for item in snapshot.documents if item.content_format == "markdown"
-    }
-    markdown_version_ids = {
-        relation.target_id
-        for relation in snapshot.has_versions
-        if relation.source_id in markdown_documents
-    }
-    versions = tuple(
-        version
-        for version in snapshot.document_versions
-        if version.id in markdown_version_ids and version.is_current
-    )
+    """Repair current Markdown chunks, optionally only for selected versions."""
+    versions = current_markdown_versions(snapshot)
+    if target_version_ids is not None:
+        eligible_ids = {version.id for version in versions}
+        if not target_version_ids or not target_version_ids <= eligible_ids:
+            raise ChunkBackfillError("select one or more current Markdown versions")
+        versions = tuple(v for v in versions if v.id in target_version_ids)
     missing_paths = tuple(version.id for version in versions if not version.local_path)
     if missing_paths:
         raise ChunkBackfillError(
