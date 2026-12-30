@@ -16,7 +16,7 @@ from vue_rag.ports.models import FallbackReason
 
 
 class ChatRequest(ContractModel):
-    question: NonBlankText
+    question: RequiredMultilineText
     search: SearchRequest
     model: NonBlankText
     model_version: NonBlankText

@@ -35,6 +35,18 @@ def _allowed_users(values: Mapping[str, str]) -> frozenset[int]:
 
 
 
+def _allowed_groups(values: Mapping[str, str]) -> frozenset[int]:
+    try:
+        groups = frozenset(int(item) for item in values.get(
+            "TELEGRAM_ALLOWED_GROUP_IDS", ""
+        ).split(",") if item.strip())
+    except ValueError as error:
+        raise ConfigurationError("TELEGRAM_ALLOWED_GROUP_IDS must contain integers") from error
+    if any(group >= 0 for group in groups):
+        raise ConfigurationError("TELEGRAM_ALLOWED_GROUP_IDS must contain negative chat IDs")
+    return groups
+
+
 def _strict_bool(values: Mapping[str, str], name: str, default: bool) -> bool:
     raw = values.get(name, str(default).lower()).strip().lower()
     if raw == "true":
@@ -79,6 +91,7 @@ class TelegramSettings:
     redis_url: str
     audit_directory: Path
     allowed_user_ids: frozenset[int]
+    allowed_group_ids: frozenset[int] = frozenset()
     request_timeout_seconds: float = 180.0
     feedback_ttl_seconds: int = 900
     source_ttl_seconds: int = 900
@@ -129,6 +142,7 @@ class TelegramSettings:
                 source.get("MVP_V2_GATEWAY_LOG_DIRECTORY", "runtime/logs/gateway")
             ),
             allowed_user_ids=_allowed_users(source),
+            allowed_group_ids=_allowed_groups(source),
             request_timeout_seconds=float(request_timeout),
             feedback_ttl_seconds=feedback_ttl,
             source_ttl_seconds=source_ttl,

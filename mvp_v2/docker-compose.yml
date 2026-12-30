@@ -97,6 +97,7 @@ services:
       TELEGRAM_BOT_TOKEN_FILE: "/run/secrets/telegram_bot_token"
       MVP_V2_BACKEND_TOKEN_FILE: "/run/secrets/gateway_token"
       TELEGRAM_ALLOWED_USER_IDS: "${TELEGRAM_ALLOWED_USER_IDS:?set TELEGRAM_ALLOWED_USER_IDS}"
+      TELEGRAM_ALLOWED_GROUP_IDS: "${TELEGRAM_ALLOWED_GROUP_IDS:-}"
     secrets:
       - telegram_bot_token
       - gateway_token
