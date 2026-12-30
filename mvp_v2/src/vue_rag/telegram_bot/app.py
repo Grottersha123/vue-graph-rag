@@ -6,7 +6,7 @@ from secrets import token_hex
 from uuid import uuid4
 
 import redis
-from aiogram import Dispatcher, F, Router
+from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
@@ -32,6 +32,12 @@ from vue_rag.telegram_bot.state import (
 
 _LOGGER = logging.getLogger("vue_rag.telegram.controller")
 _SOURCE_CALLBACK = re.compile(r"source:([0-9a-f]{32}):([1-9]\d{0,2})\Z")
+
+
+def _has_multiple_questions(text: str) -> bool:
+    # Count question endings, not repeated punctuation or URL query separators.
+    endings = re.finditer(r"[^\s?!？][ \t]*[?？][?!？]*(?=\s|$)", text)
+    return next(endings, None) is not None and next(endings, None) is not None
 
 
 class ActiveConversationState:
@@ -134,10 +140,12 @@ class TelegramController:
             delivery_status="sent",
         )
 
-    async def question(self, message: Message) -> None:
+    async def question(self, message: Message, *, group_text: str | None = None) -> None:
         sender = message.from_user
         if sender is None:
             return
+        group = group_text is not None
+        send = message.reply if group else message.answer
         request_id = uuid4().hex
         _LOGGER.debug("message received request_id=%s", request_id)
         self._events.transport(
@@ -150,7 +158,7 @@ class TelegramController:
             delivery_status="received",
         )
         if sender.id not in self._allowed_user_ids:
-            await message.answer("Доступ запрещён.")
+            await send("Доступ запрещён.")
             self._events.transport(
                 status="skipped",
                 request_id=request_id,
@@ -162,7 +170,7 @@ class TelegramController:
             )
             return
         if message.text is None:
-            await message.answer("Поддерживаются только текстовые сообщения.")
+            await send("Поддерживаются только текстовые сообщения.")
             self._events.transport(
                 status="skipped",
                 request_id=request_id,
@@ -173,21 +181,24 @@ class TelegramController:
                 delivery_status="skipped",
             )
             return
+        if group_text == "":
+            await send("Какой у вас вопрос?")
+            return
         processing_notice: Message | None = None
         try:
-            resumed_after_inactivity = await self._conversation_state.mark_active(
+            resumed_after_inactivity = not group and await self._conversation_state.mark_active(
                 sender.id
             )
             if resumed_after_inactivity:
-                await message.answer(
+                await send(
                     "С возвращением! Я обработаю ваш новый вопрос. "
                     "Профиль можно изменить командой /profiles."
                 )
-            pending = await self._feedback.read(sender.id)
+            pending = None if group else await self._feedback.read(sender.id)
             if pending is not None:
                 await self._feedback.submit(pending, message.text)
                 await self._feedback.delete(sender.id)
-                await message.answer("Спасибо за комментарий.")
+                await send("Спасибо за комментарий.")
                 self._events.transport(
                     status="sent",
                     request_id=request_id,
@@ -199,7 +210,23 @@ class TelegramController:
                     related_request_id=pending.request_id,
                 )
                 return
-            processing_notice = await message.answer(
+            question = group_text if group_text is not None else message.text
+            if _has_multiple_questions(question):
+                await send(
+                    "Похоже, у вас несколько вопросов. Я отвечаю на один за раз. "
+                    "Пришлите отдельно тот, с которого хотите начать."
+                )
+                self._events.transport(
+                    status="sent",
+                    request_id=request_id,
+                    user_id=sender.id,
+                    chat_id=message.chat.id,
+                    source_message_id=message.message_id,
+                    action="multiple_questions_notice",
+                    delivery_status="sent",
+                )
+                return
+            processing_notice = await send(
                 "⏳ Обрабатываю запрос. Пожалуйста, подождите."
             )
             self._events.transport(
@@ -217,8 +244,10 @@ class TelegramController:
                     telegram_user_id=sender.id,
                     chat_id=message.chat.id,
                     source_message_id=message.message_id,
-                    conversation_id=str(message.chat.id),
-                    question=message.text,
+                    conversation_id=(f"group:{message.chat.id}:{message.message_thread_id or 0}:{sender.id}"
+                                     if group else str(message.chat.id)),
+                    message_thread_id=message.message_thread_id if group else None,
+                    question=question,
                 )
             )
             if response.fallback_used:
@@ -227,7 +256,7 @@ class TelegramController:
                     request_id,
                     response.provider,
                 )
-                await message.answer(
+                await send(
                     "Основная модель временно недоступна. "
                     "Ответ подготовлен резервной моделью."
                 )
@@ -241,7 +270,7 @@ class TelegramController:
                     delivery_status="sent",
                 )
             bundle_token: str | None = None
-            if self._debug_sources and response.sources:
+            if not group and self._debug_sources and response.sources:
                 bundle_token = token_hex(16)
                 assert self._source_state is not None
                 try:
@@ -277,14 +306,14 @@ class TelegramController:
                     for label in part.source_labels
                     if label in source_by_label
                 )
-                await message.answer(
+                await send(
                     part.html,
                     parse_mode="HTML",
                     reply_markup=answer_keyboard(
                         response.request_id,
                         part_sources,
                         bundle_token,
-                        include_feedback=index == len(answer_parts) - 1,
+                        include_feedback=not group and index == len(answer_parts) - 1,
                     ),
                 )
             self._events.transport(
@@ -317,7 +346,7 @@ class TelegramController:
                 type(error).__name__,
             )
             await self._delete_processing_notice(processing_notice, request_id)
-            await message.answer("Сервис временно недоступен. Попробуйте позже.")
+            await send("Сервис временно недоступен. Попробуйте позже.")
 
     @staticmethod
     async def _delete_processing_notice(
@@ -530,15 +559,19 @@ class TelegramController:
             )
 
 
-def build_dispatcher(controller: TelegramController) -> Dispatcher:
+def build_dispatcher(
+    controller: TelegramController, allowed_group_ids: frozenset[int] = frozenset()
+) -> Dispatcher:
     dispatcher = Dispatcher()
     router = Router(name="local-rag-gateway")
 
-    @router.message(Command("start"))
+    router.callback_query.filter(F.message.chat.type == "private")
+
+    @router.message(F.chat.type == "private", Command("start"))
     async def start(message: Message) -> None:
         await controller.start(message)
 
-    @router.message(Command("profiles"))
+    @router.message(F.chat.type == "private", Command("profiles"))
     async def profiles(message: Message) -> None:
         await controller.profiles(message)
 
@@ -582,7 +615,19 @@ def build_dispatcher(controller: TelegramController) -> Dispatcher:
             callback, (callback.data or "").removeprefix("skip:")
         )
 
-    @router.message()
+    @router.message(F.chat.type.in_({"group", "supergroup"}), F.chat.id.in_(allowed_group_ids), F.text)
+    async def group_question(message: Message, bot: Bot) -> None:
+        text = message.text or ""
+        mention = next((entity for entity in message.entities or ()
+                        if entity.type == "mention" and entity.offset == 0), None)
+        if mention is None:
+            return
+        username = (await bot.me()).username
+        if not username or mention.extract_from(text).casefold() != f"@{username}".casefold():
+            return
+        await controller.question(message, group_text=text[mention.length:].strip())
+
+    @router.message(F.chat.type == "private")
     async def question(message: Message) -> None:
         await controller.question(message)
 

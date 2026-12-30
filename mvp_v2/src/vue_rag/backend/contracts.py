@@ -27,13 +27,17 @@ class MessageRequest(ContractModel):
     chat_id: TelegramChatId
     source_message_id: TelegramMessageId
     conversation_id: ConversationId
+    message_thread_id: TelegramMessageId | None = None
     question: Question
     profile_id: ProfileId | None = None
 
     @model_validator(mode="after")
     def conversation_matches_chat(self) -> MessageRequest:
-        if self.conversation_id != str(self.chat_id):
-            raise ValueError("conversation_id must equal chat_id")
+        expected = str(self.chat_id)
+        if self.chat_id < 0 and self.conversation_id.startswith("group:"):
+            expected = f"group:{self.chat_id}:{self.message_thread_id or 0}:{self.telegram_user_id}"
+        if self.conversation_id != expected:
+            raise ValueError("conversation_id must equal chat_id or the scoped group ID")
         return self
 
 

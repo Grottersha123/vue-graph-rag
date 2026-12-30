@@ -138,7 +138,7 @@ class Evidence(ContractModel):
 
 
 class SearchRequest(ContractModel):
-    question: NonBlankText
+    question: RequiredMultilineText
     space: EmbeddingSpaceIdentity
     purposes: tuple[EmbeddingPurposeValue, ...]
     limit: Annotated[int, Field(strict=True, ge=1, le=100)]

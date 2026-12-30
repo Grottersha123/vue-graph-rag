@@ -54,6 +54,8 @@ MVP_V2_DATABASE_NAME=onboarding-faq-rag-metadata
 MVP_V2_CHAT_MODEL=installed-chat-model
 MVP_V2_CHAT_MODEL_VERSION=exact-version
 TELEGRAM_ALLOWED_USER_IDS=123456789
+# Группы: отрицательные chat ID через запятую. Пусто — только личка.
+TELEGRAM_ALLOWED_GROUP_IDS=
 ```
 
 Optional settings include:

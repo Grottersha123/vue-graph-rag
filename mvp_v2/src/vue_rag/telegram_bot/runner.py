@@ -54,7 +54,7 @@ async def run_polling(settings: TelegramSettings) -> None:
         )
         bot = Bot(token=settings.bot_token)
         try:
-            await build_dispatcher(controller).start_polling(bot)
+            await build_dispatcher(controller, settings.allowed_group_ids).start_polling(bot)
         finally:
             await bot.session.close()
             await redis_client.aclose()
