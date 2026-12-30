@@ -76,6 +76,13 @@ class TelegramEvent(EventEnvelope):
     related_request_id: str | None = None
 
 
+class TelegramIncomingEvent(EventEnvelope):
+    update_id: int
+    update_type: str
+    chat_id: int | None
+    action: Literal["update_received", "group_not_allowed"]
+
+
 class ErrorEvent(EventEnvelope):
     status: Literal["error"]
     operation: str

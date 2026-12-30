@@ -11,6 +11,7 @@ from aiogram import Bot
 from vue_rag.backend.audit import TelegramAudit
 from vue_rag.runtime_logging import configure_runtime_logging
 from vue_rag.telegram_bot.app import TelegramController, build_dispatcher
+from vue_rag.telegram_bot.audit import IncomingUpdateAudit
 from vue_rag.telegram_bot.client import HttpBackendClient
 from vue_rag.telegram_bot.config import TelegramSettings
 from vue_rag.telegram_bot.state import (
@@ -54,7 +55,9 @@ async def run_polling(settings: TelegramSettings) -> None:
         )
         bot = Bot(token=settings.bot_token)
         try:
-            await build_dispatcher(controller, settings.allowed_group_ids).start_polling(bot)
+            dispatcher = build_dispatcher(controller, settings.allowed_group_ids)
+            dispatcher.update.outer_middleware(IncomingUpdateAudit(audit, settings.allowed_group_ids))
+            await dispatcher.start_polling(bot)
         finally:
             await bot.session.close()
             await redis_client.aclose()

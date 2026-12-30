@@ -1,17 +1,45 @@
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal
 from uuid import uuid4
 
-from aiogram.types import CallbackQuery
+from aiogram import BaseMiddleware
+from aiogram.types import CallbackQuery, TelegramObject, Update
 
 from vue_rag.backend.audit import (
     ErrorEvent,
     TelegramAudit,
     TelegramEvent,
+    TelegramIncomingEvent,
     event_envelope,
     exception_diagnostics,
 )
+
+
+class IncomingUpdateAudit(BaseMiddleware):
+    def __init__(self, audit: TelegramAudit, allowed_groups: frozenset[int]) -> None:
+        self._writer = audit.telegram_writer
+        self._allowed_groups = allowed_groups
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        if isinstance(event, Update):
+            chat = data.get("event_chat")
+            chat_id = chat.id if chat else None
+            denied = (event.message is not None and chat is not None
+                      and chat.type in {"group", "supergroup"} and chat_id not in self._allowed_groups)
+            self._writer.append(TelegramIncomingEvent.model_validate({
+                **event_envelope(component="telegram", event_type="incoming", request_id=None,
+                                 conversation_id=str(chat_id) if chat else None, status="received"),
+                "update_id": event.update_id, "update_type": event.event_type,
+                "chat_id": chat_id, "action": "group_not_allowed" if denied else "update_received",
+            }))
+        return await handler(event, data)
 
 
 class TelegramEventRecorder:
