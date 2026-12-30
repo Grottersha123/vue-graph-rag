@@ -74,6 +74,7 @@ from vue_rag.application.rag.preparation.chunk_backfill import (
     ChunkMutationImpact,
     build_missing_chunks,
     chunk_mutation_impact,
+    current_markdown_versions,
     delete_all_chunks_and_embeddings,
     regenerate_all_chunks,
 )
@@ -82,7 +83,7 @@ from vue_rag.application.rag.preparation.model_operations import (
     describe_asset,
 )
 from vue_rag.application.rag.retrieval.retrieval import SearchService
-from vue_rag.bootstrap.ui import UiRuntimeConfig, default_runtime_config
+from vue_rag.runtime_paths import UiRuntimeConfig, default_runtime_config
 from vue_rag.domain.graph import Asset, Document
 from vue_rag.domain.schema_registry import NODE_SPECS
 from vue_rag.domain.snapshot import GraphSnapshot
@@ -477,7 +478,46 @@ def _upload(config: UiRuntimeConfig | None) -> None:
                 _record_error(
                     "Workspace initialization failed; the snapshot was not changed."
                 )
-    _render_upload(config, key_prefix="upload")
+    if st.radio("Режим загрузки", ("Документ", "Импорт FAQ из Markdown"), horizontal=True) == "Документ":
+        _render_upload(config, key_prefix="upload")
+    else:
+        _render_faq_import(config)
+
+
+def _render_faq_import(config: UiRuntimeConfig | None) -> None:
+    from vue_rag.adapters.filesystem.runtime_store import ConfinedRuntimeFileStore
+    from vue_rag.application.graph_snapshot_operations.faq_import import commit_faq, preview_faq
+
+    st.caption("Один раздел ## — один документ. Новые FAQ неактивны до проверки.")
+    upload = st.file_uploader("FAQ Markdown", type=["md"], key="faq_batch_file")
+    if upload is None or config is None or _blocked(config):
+        return
+    snapshot = st.session_state.snapshot
+    payload = upload.getvalue()
+    fingerprint = (upload.name, hashlib.sha256(payload).digest(), st.session_state.get("snapshot_revision"))
+    if st.button("Preview FAQ"):
+        st.session_state.pop("faq_batch_plan", None)
+        try:
+            st.session_state.faq_batch_plan = (fingerprint, preview_faq(snapshot, payload, upload.name))
+        except ValueError as exc:
+            st.error(str(exc))
+    saved = st.session_state.get("faq_batch_plan")
+    if not saved or saved[0] != fingerprint or saved[1].base is not snapshot:
+        return
+    plan = saved[1]
+    st.write(f"Новых: {len(plan.entries)} · Пропущено: {plan.skipped}")
+    if plan.entries:
+        i = st.number_input("Пример документа", 1, len(plan.entries), 1)
+        for chunk in plan.entries[int(i)-1].chunks:
+            st.code(chunk, language="markdown")
+        if st.button("Commit FAQ"):
+            try:
+                updated = commit_faq(snapshot, plan, ConfinedRuntimeFileStore(config.working_root), datetime.now(UTC))
+                mark_snapshot_dirty(st.session_state, updated)
+                st.session_state.pop("faq_batch_plan", None)
+                st.success("FAQ добавлены в сессию. Дамп ещё не опубликован.")
+            except (ValueError, RuntimeError, OSError) as exc:
+                st.error(str(exc))
 
 
 def _linked_target(relations: tuple[Any, ...], source_id: str) -> str | None:
@@ -1328,18 +1368,44 @@ def _render_chunk_preview(state_key: str, commit_label: str) -> GraphSnapshot | 
     return None
 
 
+def _chunk_backfill_selection(snapshot: GraphSnapshot) -> frozenset[str] | None:
+    if not st.checkbox("Limit chunk creation to selected Markdown versions"):
+        return None
+    documents = {doc.id: doc for doc in snapshot.documents}
+    version_documents = {rel.target_id: rel.source_id for rel in snapshot.has_versions}
+    versions = sorted(
+        current_markdown_versions(snapshot),
+        key=lambda version: version.created_at,
+        reverse=True,
+    )
+    labels = {}
+    for version in versions:
+        doc = documents[version_documents[version.id]]
+        labels[version.id] = f"{doc.title} · v{version.version} · {doc.id}"
+    selected = st.multiselect(
+        "Current Markdown versions", tuple(labels), format_func=labels.__getitem__
+    )
+    return frozenset(selected)
+
+
 def _chunks(config: UiRuntimeConfig | None) -> None:
     st.subheader("Chunks & Embeddings")
     blocked = _blocked(config)
     snapshot = st.session_state.snapshot
-    if _action_button("Create missing text chunks", disabled=blocked):
+    selected_versions = _chunk_backfill_selection(snapshot)
+    if _action_button(
+        "Create missing text chunks",
+        disabled=blocked or (selected_versions is not None and not selected_versions),
+    ):
         try:
             assert config is not None
             updated = _run_visible_operation(
                 "chunk_generation",
                 "Создание chunks… Подождите.",
                 lambda: build_missing_chunks(
-                    snapshot, FilesystemMediaResolver(config.working_root)
+                    snapshot,
+                    FilesystemMediaResolver(config.working_root),
+                    target_version_ids=selected_versions,
                 ),
             )
             created = len(updated.chunks) - len(snapshot.chunks)
@@ -1730,8 +1796,10 @@ def _ladybug(config: UiRuntimeConfig | None) -> None:
         except (ValueError, OSError, RuntimeError, ValidationError):
             _record_error("Database build failed safely; no active DB was changed.")
     if config is not None:
+        script = Path(__file__).resolve().parents[3] / "scripts/provision_vector.py"
         st.code(
-            f'/tmp/vue-graph-rag-mvp-v2/.venv/bin/python -m vue_rag.bootstrap.provision_vector --home "{config.ladybug_home}" --yes'  # noqa: E501
+            f'/tmp/vue-graph-rag-mvp-v2/.venv/bin/python "{script}" '
+            f'--home "{config.ladybug_home}" --yes'
         )
 
 

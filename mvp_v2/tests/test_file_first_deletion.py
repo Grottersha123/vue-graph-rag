@@ -9,7 +9,7 @@ from tests.factories import build_valid_snapshot
 from vue_rag.adapters.filesystem.media import FilesystemMediaDeleter
 from vue_rag.application.dto.deletion import DeletionCommand, GraphNodeRef
 from vue_rag.application.graph_snapshot_operations.deletion import preview_deletion
-from vue_rag.bootstrap.ui import UiRuntimeConfig
+from vue_rag.runtime_paths import UiRuntimeConfig
 from vue_rag.ports.media import MediaDeletionError, MediaDeletionTarget
 from vue_rag.streamlit_ui.controller import confirm_file_deletion
 

@@ -10,14 +10,13 @@ from typing import Any, Protocol
 import httpx
 import redis
 
+from vue_rag.adapters.filesystem.database import read_database_manifest
 from vue_rag.adapters.ladybug import LadybugAnn, LadybugEvidenceHydrator
 from vue_rag.adapters.ollama import LocalHttpTransport, OllamaAdapter
 from vue_rag.adapters.selora import HttpxSeloraTransport, SeloraAdapter
 from vue_rag.application.dump_lifecycle.manifests import (
-    DATABASE_FORMAT,
     DatabaseManifest,
 )
-from vue_rag.application.json_encoding import canonical_json_bytes
 from vue_rag.application.rag.agent.chat import ChatService
 from vue_rag.application.rag.agent.prompts import PROMPT_TEMPLATES
 from vue_rag.application.rag.providers import (
@@ -40,7 +39,6 @@ from vue_rag.backend.service import CapacityLimiter, GatewayChatService
 from vue_rag.domain.schema_registry import (
     NODE_TABLE_NAMES,
     RELATION_TABLE_NAMES,
-    SCHEMA_PROFILE_SHA256,
 )
 from vue_rag.ports.models import GenerationProvider
 
@@ -72,24 +70,9 @@ class LadybugDatabaseProbe:
 def load_database_manifest(
     artifact: Path, expected_database_name: str
 ) -> DatabaseManifest:
-    if artifact.is_symlink() or not artifact.is_dir() or artifact.suffix != ".lbdb":
-        raise ValueError("database artifact must be a real .lbdb directory")
-    manifest_path = artifact / "_mvp_v2_manifest.json"
-    database_path = artifact / "database.lbug"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        raise ValueError("database manifest is missing")
-    if database_path.is_symlink() or not database_path.is_file():
-        raise ValueError("database file is missing")
-    raw = manifest_path.read_bytes()
-    manifest = DatabaseManifest.model_validate_json(raw)
-    if manifest.format != DATABASE_FORMAT:
-        raise ValueError("database format is unsupported")
-    if manifest.schema_profile_sha256 != SCHEMA_PROFILE_SHA256:
-        raise ValueError("database schema profile is incompatible")
+    manifest = read_database_manifest(artifact)
     if manifest.database_name != expected_database_name:
         raise ValueError("database manifest name does not match configuration")
-    if canonical_json_bytes(manifest.canonical_payload()) != raw:
-        raise ValueError("database manifest is not canonical")
     return manifest
 
 
